@@ -12,8 +12,8 @@ else
   exit 1
 fi
 
-DEFAULT_FEMALE="en_US-lessac-medium"
-DEFAULT_MALE="en_US-ryan-medium"
+DEFAULT_FEMALE="en_US-hfc_female-medium"
+DEFAULT_MALE="en_US-hfc_male-medium"
 
 # List available voices for NEMS SST dropdown population
 if [ "$1" = "--list-voices" ]; then
@@ -25,7 +25,7 @@ fi
 
 # Resolve configured voice from nems.conf (supports "female", "male", or exact model name)
 resolve_model() {
-  local selection="female"
+  local selection="male"
   local candidate=""
 
   if [ -f "$CONF_FILE" ]; then
@@ -35,8 +35,8 @@ resolve_model() {
   fi
 
   case "${selection,,}" in
-    female) candidate="${VOICES_DIR}/${DEFAULT_FEMALE}.onnx" ;;
     male)   candidate="${VOICES_DIR}/${DEFAULT_MALE}.onnx" ;;
+    female) candidate="${VOICES_DIR}/${DEFAULT_FEMALE}.onnx" ;;
     *)      candidate="${VOICES_DIR}/${selection}.onnx" ;;
   esac
 

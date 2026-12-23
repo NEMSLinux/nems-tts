@@ -45,10 +45,10 @@ for deb_arch in "${!ARCH_MAP[@]}"; do
   chmod 755 "${DEBPACK_DIR}/opt/piper/arch/${deb_arch}/piper"
 done
 
-# Stage and quantize compatible v1.0.0 female (lessac) and male (ryan) voice models
+# Stage and quantize compatible v1.0.0 Hi-Fi Captain female and male voice models
 VOICES=(
-  "lessac/medium/en_US-lessac-medium"
-  "ryan/medium/en_US-ryan-medium"
+  "hfc_female/medium/en_US-hfc_female-medium"
+  "hfc_male/medium/en_US-hfc_male-medium"
 )
 
 HOST_ARCH=$(dpkg --print-architecture)
@@ -87,7 +87,8 @@ for voice_path in "${VOICES[@]}"; do
 done
 
 # Enforce Debian package permissions
-chmod 755 "${DEBPACK_DIR}/DEBIAN/postinst" "${DEBPACK_DIR}/DEBIAN/postrm" "${DEBPACK_DIR}/DEBIAN/prerm" "${DEBPACK_DIR}/usr/local/bin/nems-tts"
+chmod 755 "${DEBPACK_DIR}/DEBIAN/postinst" "${DEBPACK_DIR}/DEBIAN/prerm" "${DEBPACK_DIR}/usr/local/bin/nems-tts"
+[ -f "${DEBPACK_DIR}/DEBIAN/postrm" ] && chmod 755 "${DEBPACK_DIR}/DEBIAN/postrm"
 chmod 644 "${DEBPACK_DIR}/DEBIAN/control" "${DEBPACK_DIR}/etc/speech-dispatcher/modules/piper.conf"
 
 echo "Ready for ./build"
