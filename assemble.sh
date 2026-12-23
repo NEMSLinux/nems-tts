@@ -3,8 +3,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEBPACK_DIR="${SCRIPT_DIR}/debpack"
+QUANTIZER="${SCRIPT_DIR}/scripts/quantize_onnx.py"
 PIPER_VER="2023.11.14-2"
 HF_BASE="https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US"
+
+TMP_DIR=$(mktemp -d)
+trap 'rm -rf -- "$TMP_DIR"' EXIT
 
 declare -A ARCH_MAP=(
   ["arm64"]="aarch64"
@@ -12,11 +16,20 @@ declare -A ARCH_MAP=(
   ["amd64"]="x86_64"
 )
 
+# Use system Python if quantization libraries exist, otherwise build a temporary venv inside TMP_DIR
+if python3 -c "import onnx_graphsurgeon, onnx, numpy, onnxruntime" 2>/dev/null; then
+  PYTHON_BIN="python3"
+else
+  VENV_DIR="${TMP_DIR}/venv"
+  echo "Creating temporary Python environment for ONNX quantization..."
+  python3 -m venv "$VENV_DIR"
+  "${VENV_DIR}/bin/pip" install --upgrade pip >/dev/null
+  "${VENV_DIR}/bin/pip" install numpy onnx onnx-graphsurgeon onnxruntime >/dev/null
+  PYTHON_BIN="${VENV_DIR}/bin/python3"
+fi
+
 rm -rf "${DEBPACK_DIR}/opt/piper/arch" "${DEBPACK_DIR}/opt/piper/voices"
 mkdir -p "${DEBPACK_DIR}/opt/piper/arch" "${DEBPACK_DIR}/opt/piper/voices"
-
-TMP_DIR=$(mktemp -d)
-trap 'rm -rf "$TMP_DIR"' EXIT
 
 # Stage Piper runtime for each Debian architecture
 for deb_arch in "${!ARCH_MAP[@]}"; do
@@ -32,25 +45,44 @@ for deb_arch in "${!ARCH_MAP[@]}"; do
   chmod 755 "${DEBPACK_DIR}/opt/piper/arch/${deb_arch}/piper"
 done
 
-# Stage compatible v1.0.0 female (lessac) and male (ryan) neural voice models
+# Stage and quantize compatible v1.0.0 female (lessac) and male (ryan) voice models
 VOICES=(
   "lessac/medium/en_US-lessac-medium"
   "ryan/medium/en_US-ryan-medium"
 )
 
+HOST_ARCH=$(dpkg --print-architecture)
+HOST_PIPER="${DEBPACK_DIR}/opt/piper/arch/${HOST_ARCH}/piper"
+
 for voice_path in "${VOICES[@]}"; do
   model_name="$(basename "$voice_path")"
-  onnx_file="${DEBPACK_DIR}/opt/piper/voices/${model_name}.onnx"
-  json_file="${DEBPACK_DIR}/opt/piper/voices/${model_name}.onnx.json"
+  raw_onnx="${TMP_DIR}/${model_name}.onnx"
+  out_onnx="${DEBPACK_DIR}/opt/piper/voices/${model_name}.onnx"
+  out_json="${DEBPACK_DIR}/opt/piper/voices/${model_name}.onnx.json"
 
   echo "Fetching voice model: ${model_name}..."
-  curl -fL "${HF_BASE}/${voice_path}.onnx" -o "$onnx_file"
-  curl -fL "${HF_BASE}/${voice_path}.onnx.json" -o "$json_file"
+  curl -fL "${HF_BASE}/${voice_path}.onnx" -o "$raw_onnx"
+  curl -fL "${HF_BASE}/${voice_path}.onnx.json" -o "$out_json"
 
-  # Verify model downloaded cleanly (must be > 1 MB)
-  if [ "$(stat -c%s "$onnx_file")" -lt 1000000 ]; then
-    echo "Error: Downloaded model ${onnx_file} is unexpectedly small." >&2
+  echo "Quantizing ${model_name} (int8 per-channel weights)..."
+  "$PYTHON_BIN" "$QUANTIZER" \
+    --method integer_weights \
+    --per-channel \
+    --ir-version 8 \
+    --output_dir "${DEBPACK_DIR}/opt/piper/voices" \
+    --output_suffix ".onnx" \
+    --verbose \
+    "$raw_onnx"
+
+  # Verify quantized model size (> 5 MB)
+  if [ "$(stat -c%s "$out_onnx")" -lt 5000000 ]; then
+    echo "Error: Quantized model ${out_onnx} is unexpectedly small." >&2
     exit 1
+  fi
+
+  # Smoke-test quantized model with the staged Piper runtime if running on a supported arch
+  if [ -x "$HOST_PIPER" ]; then
+    echo "Build verification test." | "$HOST_PIPER" --model "$out_onnx" --output_raw >/dev/null
   fi
 done
 
