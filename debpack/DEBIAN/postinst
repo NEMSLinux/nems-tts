@@ -1,0 +1,49 @@
+#!/bin/bash
+set -e
+
+DEB_ARCH=$(dpkg --print-architecture)
+ARCH_BASE="/opt/piper/arch"
+CONF_FILE="/usr/local/share/nems/nems.conf"
+SPEECHD_CONF="/etc/speech-dispatcher/speechd.conf"
+
+# Link the matching architecture binary and prune unused architectures
+if [ -d "${ARCH_BASE}/${DEB_ARCH}" ]; then
+  ln -sfn "${ARCH_BASE}/${DEB_ARCH}" /opt/piper/current
+  for dir in "${ARCH_BASE}"/*; do
+    [ "$(basename "$dir")" != "$DEB_ARCH" ] && rm -rf "$dir"
+  done
+else
+  echo "Warning: No pre-staged Piper binary for architecture ${DEB_ARCH}" >&2
+fi
+
+chmod 755 /usr/local/bin/nems-tts
+
+# Configure speech-dispatcher to use Piper over PulseAudio
+if [ -f "$SPEECHD_CONF" ]; then
+  grep -q 'AddModule "piper"' "$SPEECHD_CONF" || \
+    echo 'AddModule "piper" "sd_generic" "piper.conf"' >> "$SPEECHD_CONF"
+
+  if grep -qE '^#?\s*DefaultModule' "$SPEECHD_CONF"; then
+    sed -i 's/^#\?\s*DefaultModule.*/DefaultModule piper/' "$SPEECHD_CONF"
+  else
+    echo 'DefaultModule piper' >> "$SPEECHD_CONF"
+  fi
+
+  if grep -qE '^#?\s*AudioOutputMethod' "$SPEECHD_CONF"; then
+    sed -i 's/^#\?\s*AudioOutputMethod.*/AudioOutputMethod "pulse"/' "$SPEECHD_CONF"
+  else
+    echo 'AudioOutputMethod "pulse"' >> "$SPEECHD_CONF"
+  fi
+fi
+
+# Seed default voice in nems.conf if missing
+if [ -f "$CONF_FILE" ] && ! grep -qi "^\s*tts_voice\s*=" "$CONF_FILE"; then
+  echo "tts_voice=female" >> "$CONF_FILE"
+fi
+
+# Restart speech-dispatcher if currently running so it picks up piper.conf
+if pgrep -x speech-dispatcher >/dev/null 2>&1; then
+  pkill -x speech-dispatcher || true
+fi
+
+exit 0

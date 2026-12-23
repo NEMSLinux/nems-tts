@@ -1,0 +1,10 @@
+Package: nems-tts
+Version: 1.0.0
+Section: sound
+Priority: optional
+Architecture: all
+Depends: speech-dispatcher, pulseaudio-utils, alsa-utils, curl
+Maintainer: Robbie Ferguson <robbie@nemslinux.com>
+Description: Local neural text-to-speech engine for NEMS Linux
+ Provides Piper neural TTS with high-fidelity male and female voices,
+ integrated with speech-dispatcher and NEMS System Settings Tool (SST).

@@ -1,0 +1,79 @@
+#!/bin/bash
+
+CONF_FILE="/usr/local/share/nems/nems.conf"
+VOICES_DIR="/opt/piper/voices"
+PIPER_BIN="/opt/piper/current/piper"
+
+DEFAULT_FEMALE="en_US-hfc_female-medium"
+DEFAULT_MALE="en_US-hfc_male-medium"
+
+# List available voices for NEMS SST dropdown population
+if [ "$1" = "--list-voices" ]; then
+  for f in "${VOICES_DIR}"/*.onnx; do
+    [ -f "$f" ] && basename "$f" .onnx
+  done
+  exit 0
+fi
+
+# Resolve configured voice from nems.conf (supports "female", "male", or exact model name)
+resolve_model() {
+  local selection="female"
+
+  if [ -f "$CONF_FILE" ]; then
+    local val
+    val=$(grep -i "^\s*tts_voice\s*=" "$CONF_FILE" 2>/dev/null | tail -n 1 | cut -d'=' -f2 | tr -d '[:space:]')
+    [ -n "$val" ] && selection="$val"
+  fi
+
+  case "${selection,,}" in
+    female)
+      echo "${VOICES_DIR}/${DEFAULT_FEMALE}.onnx"
+      ;;
+    male)
+      echo "${VOICES_DIR}/${DEFAULT_MALE}.onnx"
+      ;;
+    *)
+      if [ -f "${VOICES_DIR}/${selection}.onnx" ]; then
+        echo "${VOICES_DIR}/${selection}.onnx"
+      else
+        echo "${VOICES_DIR}/${DEFAULT_FEMALE}.onnx"
+      fi
+      ;;
+  esac
+}
+
+MODEL_PATH=$(resolve_model)
+[ -x "$PIPER_BIN" ] && [ -f "$MODEL_PATH" ] || exit 1
+
+# Read sample rate dynamically from model metadata so future voices work at any rate
+SAMPLE_RATE=22050
+if [ -f "${MODEL_PATH}.json" ]; then
+  DETECTED_RATE=$(grep -oE '"sample_rate"[[:space:]]*:[[:space:]]*[0-9]+' "${MODEL_PATH}.json" | grep -oE '[0-9]+' | head -n 1)
+  [ -n "$DETECTED_RATE" ] && SAMPLE_RATE="$DETECTED_RATE"
+fi
+
+# Locate active PulseAudio socket
+if [ -z "$PULSE_SERVER" ]; then
+  if [ -S "/run/user/$(id -u)/pulse/native" ]; then
+    export PULSE_SERVER="unix:/run/user/$(id -u)/pulse/native"
+  elif [ -S "/run/user/0/pulse/native" ]; then
+    export PULSE_SERVER="unix:/run/user/0/pulse/native"
+  fi
+fi
+
+# Read text from stdin (or CLI argument for manual testing)
+if [ $# -gt 0 ]; then
+  INPUT_TEXT="$*"
+else
+  INPUT_TEXT=$(cat)
+fi
+
+[ -z "$INPUT_TEXT" ] && exit 0
+
+if command -v paplay >/dev/null 2>&1 && [ -n "$PULSE_SERVER" ]; then
+  printf '%s\n' "$INPUT_TEXT" | "$PIPER_BIN" --model "$MODEL_PATH" --output_raw 2>/dev/null | \
+    paplay --raw --rate="$SAMPLE_RATE" --format=s16le --channels=1 2>/dev/null
+else
+  printf '%s\n' "$INPUT_TEXT" | "$PIPER_BIN" --model "$MODEL_PATH" --output_raw 2>/dev/null | \
+    aplay -q -t raw -f S16_LE -r "$SAMPLE_RATE" -c 1 2>/dev/null
+fi
