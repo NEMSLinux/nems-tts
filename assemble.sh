@@ -58,8 +58,4 @@ done
 chmod 755 "${DEBPACK_DIR}/DEBIAN/postinst" "${DEBPACK_DIR}/DEBIAN/prerm" "${DEBPACK_DIR}/usr/local/bin/nems-tts"
 chmod 644 "${DEBPACK_DIR}/DEBIAN/control" "${DEBPACK_DIR}/etc/speech-dispatcher/modules/piper.conf"
 
-PKG_VER=$(awk '/^Version:/ {print $2}' "${DEBPACK_DIR}/DEBIAN/control")
-OUT_DEB="${SCRIPT_DIR}/nems-tts_${PKG_VER}_all.deb"
-
-dpkg-deb --root-owner-group --build "$DEBPACK_DIR" "$OUT_DEB"
-echo "Built: ${OUT_DEB}"
+echo "Ready for ./build"
