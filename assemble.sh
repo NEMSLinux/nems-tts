@@ -87,7 +87,7 @@ for voice_path in "${VOICES[@]}"; do
 done
 
 # Enforce Debian package permissions
-chmod 755 "${DEBPACK_DIR}/DEBIAN/postinst" "${DEBPACK_DIR}/DEBIAN/prerm" "${DEBPACK_DIR}/usr/local/bin/nems-tts"
+chmod 755 "${DEBPACK_DIR}/DEBIAN/postinst" "${DEBPACK_DIR}/DEBIAN/postrm" "${DEBPACK_DIR}/DEBIAN/prerm" "${DEBPACK_DIR}/usr/local/bin/nems-tts"
 chmod 644 "${DEBPACK_DIR}/DEBIAN/control" "${DEBPACK_DIR}/etc/speech-dispatcher/modules/piper.conf"
 
 echo "Ready for ./build"
