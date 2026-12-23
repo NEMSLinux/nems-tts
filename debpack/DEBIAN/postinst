@@ -41,9 +41,15 @@ if [ -f "$CONF_FILE" ] && ! grep -qi "^\s*tts_voice\s*=" "$CONF_FILE"; then
   echo "tts_voice=female" >> "$CONF_FILE"
 fi
 
-# Restart speech-dispatcher if currently running so it picks up piper.conf
-if pgrep -x speech-dispatcher >/dev/null 2>&1; then
-  pkill -x speech-dispatcher || true
+# Restart speech-dispatcher cleanly if it is currently running
+if pgrep -f "[s]peech-dispatcher" >/dev/null 2>&1; then
+  pkill -f "[s]peech-dispatcher" || true
+  sleep 0.5
+  if [ -S "/run/user/0/pulse/native" ]; then
+    XDG_RUNTIME_DIR=/run/user/0 PULSE_SERVER=unix:/run/user/0/pulse/native speech-dispatcher -d >/dev/null 2>&1 || true
+  else
+    speech-dispatcher -d >/dev/null 2>&1 || true
+  fi
 fi
 
 exit 0

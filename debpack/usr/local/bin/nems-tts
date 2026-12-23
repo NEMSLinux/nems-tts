@@ -2,10 +2,18 @@
 
 CONF_FILE="/usr/local/share/nems/nems.conf"
 VOICES_DIR="/opt/piper/voices"
-PIPER_BIN="/opt/piper/current/piper"
 
-DEFAULT_FEMALE="en_US-hfc_female-medium"
-DEFAULT_MALE="en_US-hfc_male-medium"
+if [ -x "/opt/piper/current/piper" ]; then
+  PIPER_BIN="/opt/piper/current/piper"
+elif [ -x "/opt/piper/piper" ]; then
+  PIPER_BIN="/opt/piper/piper"
+else
+  echo "nems-tts error: piper binary not found in /opt/piper" >&2
+  exit 1
+fi
+
+DEFAULT_FEMALE="en_US-lessac-medium"
+DEFAULT_MALE="en_US-ryan-medium"
 
 # List available voices for NEMS SST dropdown population
 if [ "$1" = "--list-voices" ]; then
@@ -18,6 +26,7 @@ fi
 # Resolve configured voice from nems.conf (supports "female", "male", or exact model name)
 resolve_model() {
   local selection="female"
+  local candidate=""
 
   if [ -f "$CONF_FILE" ]; then
     local val
@@ -26,54 +35,78 @@ resolve_model() {
   fi
 
   case "${selection,,}" in
-    female)
-      echo "${VOICES_DIR}/${DEFAULT_FEMALE}.onnx"
-      ;;
-    male)
-      echo "${VOICES_DIR}/${DEFAULT_MALE}.onnx"
-      ;;
-    *)
-      if [ -f "${VOICES_DIR}/${selection}.onnx" ]; then
-        echo "${VOICES_DIR}/${selection}.onnx"
-      else
-        echo "${VOICES_DIR}/${DEFAULT_FEMALE}.onnx"
-      fi
-      ;;
+    female) candidate="${VOICES_DIR}/${DEFAULT_FEMALE}.onnx" ;;
+    male)   candidate="${VOICES_DIR}/${DEFAULT_MALE}.onnx" ;;
+    *)      candidate="${VOICES_DIR}/${selection}.onnx" ;;
   esac
+
+  if [ -f "$candidate" ]; then
+    echo "$candidate"
+  else
+    ls "${VOICES_DIR}"/*.onnx 2>/dev/null | head -n 1
+  fi
 }
 
 MODEL_PATH=$(resolve_model)
-[ -x "$PIPER_BIN" ] && [ -f "$MODEL_PATH" ] || exit 1
+if [ -z "$MODEL_PATH" ] || [ ! -f "$MODEL_PATH" ]; then
+  echo "nems-tts error: no .onnx voice model found in ${VOICES_DIR}" >&2
+  exit 1
+fi
 
-# Read sample rate dynamically from model metadata so future voices work at any rate
+MODEL_SIZE=$(stat -c%s "$MODEL_PATH" 2>/dev/null || echo 0)
+if [ "$MODEL_SIZE" -lt 100000 ]; then
+  echo "nems-tts error: ${MODEL_PATH} is invalid (${MODEL_SIZE} bytes)" >&2
+  exit 1
+fi
+
+# Read sample rate dynamically from model metadata
 SAMPLE_RATE=22050
 if [ -f "${MODEL_PATH}.json" ]; then
   DETECTED_RATE=$(grep -oE '"sample_rate"[[:space:]]*:[[:space:]]*[0-9]+' "${MODEL_PATH}.json" | grep -oE '[0-9]+' | head -n 1)
   [ -n "$DETECTED_RATE" ] && SAMPLE_RATE="$DETECTED_RATE"
 fi
 
-# Locate active PulseAudio socket
-if [ -z "$PULSE_SERVER" ]; then
-  if [ -S "/run/user/$(id -u)/pulse/native" ]; then
-    export PULSE_SERVER="unix:/run/user/$(id -u)/pulse/native"
-  elif [ -S "/run/user/0/pulse/native" ]; then
-    export PULSE_SERVER="unix:/run/user/0/pulse/native"
-  fi
-fi
-
-# Read text from stdin (or CLI argument for manual testing)
 if [ $# -gt 0 ]; then
   INPUT_TEXT="$*"
 else
   INPUT_TEXT=$(cat)
 fi
-
 [ -z "$INPUT_TEXT" ] && exit 0
 
-if command -v paplay >/dev/null 2>&1 && [ -n "$PULSE_SERVER" ]; then
+# Locate active PulseAudio socket if running
+if [ -z "$PULSE_SERVER" ]; then
+  for sock in "/run/user/$(id -u)/pulse/native" "/run/user/0/pulse/native"; do
+    if [ -S "$sock" ]; then
+      export PULSE_SERVER="unix:${sock}"
+      export XDG_RUNTIME_DIR="${sock%/pulse/native}"
+      break
+    fi
+  done
+fi
+
+DEFAULT_SINK=""
+if command -v pactl >/dev/null 2>&1 && [ -n "$PULSE_SERVER" ]; then
+  DEFAULT_SINK=$(pactl info 2>/dev/null | awk -F': ' '/^Default Sink:/ {print $2}')
+fi
+
+if [ -n "$DEFAULT_SINK" ] && [ "$DEFAULT_SINK" != "auto_null" ]; then
   printf '%s\n' "$INPUT_TEXT" | "$PIPER_BIN" --model "$MODEL_PATH" --output_raw 2>/dev/null | \
-    paplay --raw --rate="$SAMPLE_RATE" --format=s16le --channels=1 2>/dev/null
+    paplay --raw --rate="$SAMPLE_RATE" --format=s16le --channels=1
 else
-  printf '%s\n' "$INPUT_TEXT" | "$PIPER_BIN" --model "$MODEL_PATH" --output_raw 2>/dev/null | \
-    aplay -q -t raw -f S16_LE -r "$SAMPLE_RATE" -c 1 2>/dev/null
+  # Auto-detect active HDMI ALSA card when PulseAudio is not active
+  HDMI_CARD=""
+  for card in $(aplay -l 2>/dev/null | awk -F'[: ]+' '/^card [0-9]+:.*hdmi/i {print $3}' | awk '!seen[$0]++'); do
+    if aplay -q -t raw -f S16_LE -r 48000 -c 2 -D "plughw:CARD=${card},DEV=0" /dev/null >/dev/null 2>&1; then
+      HDMI_CARD="$card"
+      break
+    fi
+  done
+
+  if [ -n "$HDMI_CARD" ]; then
+    printf '%s\n' "$INPUT_TEXT" | "$PIPER_BIN" --model "$MODEL_PATH" --output_raw 2>/dev/null | \
+      aplay -q -t raw -f S16_LE -r "$SAMPLE_RATE" -c 1 -D "plughw:CARD=${HDMI_CARD},DEV=0"
+  else
+    printf '%s\n' "$INPUT_TEXT" | "$PIPER_BIN" --model "$MODEL_PATH" --output_raw 2>/dev/null | \
+      aplay -q -t raw -f S16_LE -r "$SAMPLE_RATE" -c 1
+  fi
 fi
